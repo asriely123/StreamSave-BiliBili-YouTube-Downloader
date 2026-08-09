@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StreamSave · 视频下载器</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090e1b; --card: #11192a; --card-2: #151f34; --line: #263653;
+      --text: #f5f7ff; --muted: #8f9bb3; --accent: #7c5cff; --accent-2: #9a85ff;
+      --green: #43d9a3; --red: #ff7185; --shadow: 0 25px 70px rgba(0,0,0,.28);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text); font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(circle at 18% -10%, rgba(124,92,255,.22), transparent 34%),
+        radial-gradient(circle at 95% 65%, rgba(38,125,255,.11), transparent 28%), var(--bg);
+    }
+    button, input, select { font: inherit; }
+    .shell { width: min(1120px, calc(100% - 36px)); margin: 0 auto; padding: 34px 0 26px; }
+    header { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+    .logo { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: linear-gradient(145deg,var(--accent-2),var(--accent)); box-shadow: 0 10px 30px rgba(124,92,255,.28); font-size: 20px; }
+    h1 { font-size: 26px; line-height: 1; margin: 0 0 7px; letter-spacing: -.5px; }
+    header p { color: var(--muted); margin: 0; font-size: 13px; }
+    .local { margin-left: auto; background: rgba(67,217,163,.1); color: var(--green); border: 1px solid rgba(67,217,163,.18); padding: 8px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .card { background: rgba(17,25,42,.94); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); }
+    .url-card { padding: 20px; margin-bottom: 18px; }
+    label.small { display: block; color: #c8d0e2; font-size: 12px; font-weight: 700; margin-bottom: 9px; }
+    .url-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; }
+    input, select { width: 100%; border: 1px solid var(--line); color: var(--text); background: #0c1424; outline: none; border-radius: 12px; height: 48px; padding: 0 15px; transition: .18s ease; }
+    input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124,92,255,.12); }
+    button { border: 0; color: white; background: var(--card-2); border-radius: 12px; height: 48px; padding: 0 17px; font-weight: 700; cursor: pointer; transition: transform .15s ease, background .15s ease, opacity .15s ease; }
+    button:hover { transform: translateY(-1px); background: #202e49; }
+    button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+    .primary { min-width: 116px; background: linear-gradient(135deg,var(--accent-2),var(--accent)); box-shadow: 0 8px 24px rgba(124,92,255,.22); }
+    .primary:hover { background: linear-gradient(135deg,#aa98ff,#7050f0); }
+    .grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; }
+    .preview, .settings { padding: 19px; min-height: 460px; }
+    .thumb { position: relative; overflow: hidden; aspect-ratio: 16/9; border-radius: 14px; background: #0c1424; display: grid; place-items: center; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: none; }
+    .placeholder { width: 72px; height: 72px; display: grid; place-items: center; border-radius: 50%; background: #24314c; color: var(--muted); font-size: 25px; }
+    .video-title { font-size: 18px; line-height: 1.45; margin: 17px 2px 6px; overflow-wrap: anywhere; }
+    .meta { color: var(--muted); font-size: 12px; margin: 0 2px 17px; }
+    .notice { color: var(--muted); font-size: 12px; background: #0c1424; border-radius: 11px; padding: 12px 14px; margin-top: auto; }
+    .preview { display: flex; flex-direction: column; }
+    .notice.ok { color: var(--green); } .notice.error { color: var(--red); }
+    h2 { font-size: 17px; margin: 0 0 15px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; background: #0c1424; padding: 4px; border-radius: 12px; margin-bottom: 17px; }
+    .tabs button { height: 38px; background: transparent; color: var(--muted); }
+    .tabs button.active { color: white; background: var(--accent); box-shadow: 0 5px 16px rgba(124,92,255,.2); }
+    .field { margin-bottom: 16px; }
+    .field label { display: block; color: var(--muted); font-size: 12px; margin: 0 0 7px; }
+    .folder-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+    .folder-row input { height: 44px; color: var(--muted); font-size: 12px; }
+    .folder-row button { height: 44px; }
+    .progress-head { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11px; margin: 18px 1px 7px; }
+    .track { height: 8px; background: #0c1424; border-radius: 99px; overflow: hidden; }
+    .bar { width: 0; height: 100%; background: linear-gradient(90deg,var(--accent),#a995ff); border-radius: inherit; transition: width .28s ease; }
+    .download { width: 100%; margin-top: 18px; }
+    .download.cancel { color: var(--red); background: rgba(255,113,133,.12); box-shadow: none; }
+    footer { display: flex; align-items: center; gap: 16px; color: #65728d; font-size: 11px; margin-top: 16px; padding: 0 4px; }
+    footer .spacer { margin-left: auto; } footer button { height: 34px; color: var(--muted); background: transparent; font-size: 11px; padding: 0 8px; }
+    .toast { position: fixed; right: 22px; bottom: 22px; max-width: 380px; padding: 14px 17px; background: #1d2942; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); opacity: 0; transform: translateY(12px); pointer-events: none; transition: .2s ease; font-size: 13px; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } .url-row { grid-template-columns: 1fr auto; } .url-row .primary { grid-column: 1 / -1; } .shell { width: min(100% - 22px, 620px); padding-top: 20px; } .local { display: none; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="logo">▶</div><div><h1>StreamSave</h1><p>支持 YouTube 与 Bilibili · 清晰保存到本地</p></div>
+      <span class="local">● 本地处理</span>
+    </header>
+
+    <section class="card url-card">
+      <label class="small" for="url">视频链接 · YouTube / Bilibili</label>
+      <div class="url-row">
+        <input id="url" autocomplete="off" placeholder="粘贴 YouTube、Bilibili 或 b23.tv 视频链接">
+        <button id="paste">粘贴</button><button class="primary" id="analyze">解析视频</button>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="card preview">
+        <div class="thumb"><div class="placeholder" id="placeholder">▶</div><img id="thumbnail" alt="视频封面"></div>
+        <h2 class="video-title" id="title">视频信息将在这里显示</h2>
+        <p class="meta" id="meta">频道 · 时长</p>
+        <div class="notice" id="notice">粘贴链接，然后点击解析视频</div>
+      </section>
+
+      <section class="card settings">
+        <h2>下载设置</h2>
+        <div class="tabs"><button class="active" data-mode="video">视频</button><button data-mode="audio">仅音频</button></div>
+        <div class="field"><label id="quality-label" for="quality">视频清晰度</label><select id="quality"><option>1080p</option><option>720p</option><option>480p</option></select></div>
+        <div class="field"><label for="folder">保存位置</label><div class="folder-row"><input id="folder" readonly><button id="choose">选择</button></div></div>
+        <div class="progress-head"><span id="progress-text">等待开始</span><strong id="percent">0%</strong></div>
+        <div class="track"><div class="bar" id="bar"></div></div>
+        <button class="primary download" id="download" disabled>开始下载</button>
+      </section>
+    </div>
+    <footer><span>请仅下载你有权保存的内容，并遵守相关平台条款与当地法律。</span><span class="spacer"></span><button id="open-folder">打开下载文件夹 ↗</button><button id="exit-app">退出程序</button></footer>
+  </main>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const ui = { url: $('url'), analyze: $('analyze'), paste: $('paste'), thumb: $('thumbnail'), placeholder: $('placeholder'), title: $('title'), meta: $('meta'), notice: $('notice'), quality: $('quality'), qualityLabel: $('quality-label'), folder: $('folder'), choose: $('choose'), download: $('download'), text: $('progress-text'), percent: $('percent'), bar: $('bar'), toast: $('toast') };
+    let mode = 'video', info = null, taskId = null, timer = null;
+
+    const api = async (path, options={}) => {
+      const response = await fetch(path, { headers: {'Content-Type':'application/json'}, ...options });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || '请求失败');
+      return data;
+    };
+    const showToast = message => { ui.toast.textContent = message; ui.toast.classList.add('show'); setTimeout(()=>ui.toast.classList.remove('show'), 3200); };
+    const setNotice = (message, kind='') => { ui.notice.textContent = message; ui.notice.className = `notice ${kind}`; };
+    const duration = seconds => { const s=Math.max(0,seconds||0), h=Math.floor(s/3600), m=Math.floor((s%3600)/60), r=s%60; return h ? `${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}` : `${m}:${String(r).padStart(2,'0')}`; };
+    const setOptions = values => { ui.quality.innerHTML = values.map(x=>`<option>${x}</option>`).join(''); if(values.includes('1080p')) ui.quality.value='1080p'; };
+    const showThumbnail = source => {
+      ui.thumb.style.display='none'; ui.placeholder.style.display='grid'; ui.thumb.removeAttribute('src');
+      if(!source) return;
+      ui.thumb.onload=()=>{ ui.thumb.style.display='block'; ui.placeholder.style.display='none'; };
+      ui.thumb.onerror=()=>{ ui.thumb.style.display='none'; ui.placeholder.style.display='grid'; };
+      ui.thumb.src=source;
+    };
+
+    // The backend resolves this friendly label to the user's real Downloads directory.
+    ui.folder.value = '下载文件夹（默认）';
+
+    ui.paste.onclick = async () => { try { ui.url.value = await navigator.clipboard.readText(); ui.url.focus(); } catch { showToast('浏览器未允许读取剪贴板，请按 Ctrl+V'); ui.url.focus(); } };
+    ui.url.addEventListener('keydown', e => { if(e.key==='Enter') ui.analyze.click(); });
+    ui.analyze.onclick = async () => {
+      if (!ui.url.value.trim()) return setNotice('请输入 YouTube 或 Bilibili 视频链接', 'error');
+      ui.analyze.disabled = true; ui.analyze.textContent = '解析中…'; setNotice('正在读取视频信息…');
+      try {
+        info = await api('/api/analyze', {method:'POST', body:JSON.stringify({url:ui.url.value.trim()})});
+        ui.url.value = info.url; ui.title.textContent = info.title; ui.meta.textContent = `${info.platform} · ${info.channel} · ${duration(info.duration)}`;
+        showThumbnail(info.thumbnail);
+        if(mode==='video') setOptions((info.resolutions.length ? info.resolutions : [720]).map(x=>`${x}p`));
+        setNotice(`解析成功 · 找到 ${info.resolutions.length || 1} 种清晰度`, 'ok'); ui.download.disabled=false; ui.text.textContent='准备就绪';
+      } catch(error) { setNotice(error.message, 'error'); showToast(error.message); }
+      finally { ui.analyze.disabled=false; ui.analyze.textContent='解析视频'; }
+    };
+
+    document.querySelectorAll('.tabs button').forEach(button => button.onclick = () => {
+      if(taskId) return;
+      mode=button.dataset.mode; document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===button));
+      ui.qualityLabel.textContent = mode==='video' ? '视频清晰度' : '音频格式';
+      mode==='audio' ? setOptions(['MP3','M4A','WAV']) : setOptions((info?.resolutions?.length ? info.resolutions : [1080,720,480]).map(x=>`${x}p`));
+    });
+
+    ui.choose.onclick = async () => {
+      ui.choose.disabled=true; ui.choose.textContent='选择中';
+      try { const data=await api('/api/select-folder',{method:'POST',body:JSON.stringify({folder: ui.folder.value.includes('默认') ? '' : ui.folder.value})}); ui.folder.value=data.folder; }
+      catch(error){ showToast(error.message); } finally { ui.choose.disabled=false; ui.choose.textContent='选择'; }
+    };
+    $('open-folder').onclick = () => api('/api/open-folder',{method:'POST',body:JSON.stringify({folder:ui.folder.value.includes('默认') ? '' : ui.folder.value})}).catch(e=>showToast(e.message));
+    $('exit-app').onclick = async () => {
+      if(taskId && !confirm('下载仍在进行，确定要退出吗？')) return;
+      try { await api('/api/shutdown',{method:'POST'}); document.body.innerHTML='<main class="shell"><section class="card" style="margin-top:20vh;padding:48px;text-align:center"><h1>StreamSave 已退出</h1><p style="color:var(--muted)">现在可以安全关闭这个页面。</p></section></main>'; }
+      catch(error) { showToast(error.message); }
+    };
+
+    ui.download.onclick = async () => {
+      if(taskId){ await api(`/api/tasks/${taskId}/cancel`,{method:'POST'}); ui.download.disabled=true; ui.download.textContent='正在取消…'; return; }
+      if(!info) return;
+      try {
+        const data=await api('/api/download',{method:'POST',body:JSON.stringify({url:info.url,mode,quality:mode==='video'?ui.quality.value:'720p',audio_format:mode==='audio'?ui.quality.value:'MP3',output_dir:ui.folder.value.includes('默认')?'':ui.folder.value})});
+        taskId=data.task_id; ui.download.textContent='取消下载'; ui.download.classList.add('cancel'); ui.analyze.disabled=true; ui.choose.disabled=true;
+        timer=setInterval(poll,500); poll();
+      } catch(error){ showToast(error.message); setNotice(error.message,'error'); }
+    };
+    async function poll(){
+      try {
+        const data=await api(`/api/tasks/${taskId}`), p=Math.round((data.progress||0)*100); ui.bar.style.width=`${p}%`; ui.percent.textContent=data.status==='processing'?'处理中':`${p}%`; ui.text.textContent=data.progress_text;
+        if(['complete','error','cancelled'].includes(data.status)){
+          clearInterval(timer); const ended=data.status; taskId=null; ui.download.disabled=false; ui.download.textContent='开始下载'; ui.download.classList.remove('cancel'); ui.analyze.disabled=false; ui.choose.disabled=false;
+          if(ended==='complete'){setNotice('文件已保存到所选文件夹','ok');showToast('下载完成！文件已保存到本地');}
+          else if(ended==='cancelled'){setNotice('下载已取消，可以重新开始');ui.bar.style.width='0%';ui.percent.textContent='0%';}
+          else {setNotice(data.error||'下载失败','error');showToast(data.error||'下载失败');}
+        }
+      } catch(error){ clearInterval(timer); taskId=null; showToast(error.message); }
+    }
+  </script>
+</body>
+</html>
