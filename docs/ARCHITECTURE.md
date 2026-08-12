@@ -37,6 +37,12 @@ flowchart LR
 | POST | `/api/open-folder` | 打开保存目录 |
 | POST | `/api/shutdown` | 关闭桌面窗口和本地服务 |
 
+## 前端
+
+`index.html` 是不依赖外部前端资源的单文件界面。页面使用统一的淡粉色设计 Token，并在宽屏中并列展示视频预览与保存设置；宽度不足时按任务顺序折叠为单列。链接解析、文件夹选择、下载和退出仍只通过本地 API 完成，前端不会绕过后端白名单直接请求任意网络地址。
+
+解析期间只锁定相关操作：下载任务进行时，链接解析、保存目录和模式切换会被禁用，任务结束后恢复。进度条与状态提示使用同一份任务状态，不额外维护第二套进度来源。
+
 ## 下载层
 
 `MediaDownloader.analyze` 使用 yt-dlp 获取元数据，并只从实际格式条目汇总分辨率。`MediaDownloader.download` 根据模式生成格式选择表达式：视频优先 MP4 视频流与 M4A 音频流，再回退到其他兼容组合；音频使用 FFmpeg 后处理器导出指定格式。
@@ -51,3 +57,4 @@ flowchart LR
 
 `packaging/StreamSave.spec` 收集 HTML、图标、yt-dlp、WebView2/pythonnet、Uvicorn 与 FFmpeg 二进制，生成无控制台的单文件 Windows EXE。所有源码与资源路径都从 spec 所在目录计算，避免依赖开发者机器的绝对路径。
 
+`assets/streamsave-icon.svg` 是应用图标母版，`scripts/generate-icon.ps1` 负责生成 256 px 文档预览和包含多尺寸 PNG 图层的 `streamsave.ico`。PyInstaller 只读取生成后的 ICO；图标或前端变化后都要重新构建 `dist/StreamSave.exe`。

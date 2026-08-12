@@ -349,7 +349,7 @@ if __name__ == "__main__":
         width=1160,
         height=790,
         min_size=(900, 650),
-        background_color="#090E1B",
+        background_color="#FFF5F9",
         confirm_close=False,
         text_select=True,
         hidden=os.environ.get("STREAMSAVE_HEADLESS") == "1",

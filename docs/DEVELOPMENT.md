@@ -51,6 +51,16 @@ py -3 -m venv .venv
 .\scripts\build.ps1 -SkipInstall
 ```
 
+## 更新应用图标
+
+图标的唯一可编辑来源是 `assets/streamsave-icon.svg`。生成脚本使用本机 Microsoft Edge 将母版分别渲染为 16、24、32、48、64、128 与 256 px，并写入 `streamsave.ico`；同时保留 256 px PNG 供文档预览。
+
+```powershell
+.\scripts\generate-icon.ps1
+```
+
+修改图标后必须重新执行完整 EXE 构建。不要手工编辑 `streamsave.ico` 或 `dist/StreamSave.exe`。
+
 ## 发布前检查
 
 1. 运行单元测试。
@@ -68,4 +78,3 @@ Get-FileHash .\dist\StreamSave.exe -Algorithm SHA256
 ## 依赖更新
 
 站点解析问题优先通过升级 yt-dlp 解决。升级后必须重新运行单元测试、真实链接解析和完整 EXE 构建。不要在没有回归验证的情况下仅替换 `dist/StreamSave.exe`。
-
