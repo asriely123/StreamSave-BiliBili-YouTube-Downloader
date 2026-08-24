@@ -8,11 +8,12 @@ StreamSave 是一个“本地 HTTP 服务 + 原生 WebView2 窗口”的 Windows
 flowchart LR
     UI["index.html · WebView2"] -->|"127.0.0.1:8765 API"| API["app.py · FastAPI"]
     API --> TASK["后台下载线程与任务状态"]
-    API --> THUMB["受限封面代理"]
+    API --> THUMB["受限封面读取与格式导出"]
     TASK --> DL["downloader.py · yt-dlp"]
     DL --> SITE["YouTube / Bilibili"]
     DL --> FFMPEG["imageio-ffmpeg"]
     FFMPEG --> FILE["本地媒体文件"]
+    THUMB --> FFMPEG
 ```
 
 ## 启动生命周期
@@ -30,6 +31,7 @@ flowchart LR
 | GET | `/` | 返回 `index.html` |
 | POST | `/api/analyze` | 校验链接并读取视频信息与格式 |
 | GET | `/api/thumbnail` | 代理受信任 CDN 上的封面 |
+| POST | `/api/export-thumbnail` | 将受信任封面转换为 JPG、PNG 或 WebP 并保存到本地 |
 | POST | `/api/download` | 创建后台下载任务 |
 | GET | `/api/tasks/{id}` | 查询进度与错误 |
 | POST | `/api/tasks/{id}/cancel` | 请求取消任务 |
@@ -41,7 +43,7 @@ flowchart LR
 
 `index.html` 是不依赖外部前端资源的单文件界面。页面使用统一的淡粉色设计 Token，并在宽屏中并列展示视频预览与保存设置；宽度不足时按任务顺序折叠为单列。链接解析、文件夹选择、下载和退出仍只通过本地 API 完成，前端不会绕过后端白名单直接请求任意网络地址。
 
-解析期间只锁定相关操作：下载任务进行时，链接解析、保存目录和模式切换会被禁用，任务结束后恢复。进度条与状态提示使用同一份任务状态，不额外维护第二套进度来源。
+解析成功后，封面格式选择与导出操作会出现在预览卡片内；导出只设置自身的忙碌和结果状态，并沿用当前保存目录。解析期间只锁定相关操作：下载任务进行时，链接解析、保存目录和模式切换会被禁用，任务结束后恢复。进度条与状态提示使用同一份任务状态，不额外维护第二套进度来源。
 
 ## 下载层
 
@@ -49,9 +51,11 @@ flowchart LR
 
 取消通过 `threading.Event` 传入进度钩子。任务状态保存在进程内字典中，不持久化到磁盘。
 
-## 封面代理
+## 封面读取与导出
 
-直接在 WebView 中加载 Bilibili 图片会受到防盗链限制。后端代理只允许 `.hdslb.com`、`.biliimg.com`、`.ytimg.com` 和 `.googleusercontent.com`，设置对应 Referer，限制响应为图片且最大 10 MiB。这一白名单是安全边界，不应改为任意代理。
+直接在 WebView 中加载 Bilibili 图片会受到防盗链限制。后端统一读取函数只允许 `.hdslb.com`、`.biliimg.com`、`.ytimg.com` 和 `.googleusercontent.com`，将请求升级为 HTTPS，设置对应 Referer，并在跳转后再次验证主机；响应必须是图片、最大 10 MiB，读取超时为 15 秒。这一白名单是预览与导出的共同安全边界，不应改为任意代理。
+
+`/api/export-thumbnail` 使用统一读取结果和内置 FFmpeg 生成 JPG、PNG 或 WebP。输出标题经过 Windows 文件名清理，最长保留 140 个字符；路径冲突时自动递增序号，不覆盖已有文件。转换在 FastAPI 工作线程中进行，最长 60 秒，不接触 WebView 主线程。
 
 ## 打包
 

@@ -12,11 +12,12 @@ StreamSave 是一个 Windows 本地视频下载工具。粘贴 YouTube、Bilibil
 
 - 支持 `youtube.com`、`youtu.be`、`bilibili.com`、`bilibili.tv` 与 `b23.tv`
 - 显示标题、作者、时长、封面和可用分辨率
+- 将当前视频封面另存为 JPG、PNG 或 WebP，并沿用当前保存目录
 - 下载视频并用 FFmpeg 自动合并最佳音轨
 - 单独导出 MP3、M4A 或 WAV
 - 显示下载大小、速度、剩余时间和进度
 - 支持选择保存目录、取消任务及打开下载文件夹
-- Bilibili 封面通过受限的本地代理加载，兼容图片 CDN 防盗链
+- Bilibili 封面通过受限的本地代理加载与导出，兼容图片 CDN 防盗链
 - 重复启动时唤醒现有窗口，关闭窗口时结束本地服务
 - 淡粉色单窗口界面，宽屏并列显示视频预览与保存设置，窄屏自动切换为单列
 

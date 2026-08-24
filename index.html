@@ -430,6 +430,56 @@
       font-size: 12px;
     }
 
+    .cover-export {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 102px auto;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      border: 1px solid var(--pink-border);
+      border-radius: 13px;
+      padding: 9px 10px 9px 12px;
+      background: var(--pink-quiet);
+    }
+
+    .cover-export-copy {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .cover-export-copy strong {
+      font-size: 13px;
+    }
+
+    .cover-export-status {
+      overflow: hidden;
+      color: var(--ink-soft);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cover-export-status.ok {
+      color: var(--success-deep);
+    }
+
+    .cover-export-status.error {
+      color: var(--error);
+    }
+
+    .cover-export select,
+    .cover-export button {
+      height: 40px;
+      min-height: 40px;
+    }
+
+    .cover-export button {
+      padding: 0 14px;
+      white-space: nowrap;
+    }
+
     .notice {
       min-height: 42px;
       margin-top: auto;
@@ -729,6 +779,14 @@
         padding: 15px;
       }
 
+      .cover-export {
+        grid-template-columns: minmax(0, 1fr) auto;
+      }
+
+      .cover-export-copy {
+        grid-column: 1 / -1;
+      }
+
       .url-row,
       .folder-row {
         grid-template-columns: 1fr;
@@ -838,6 +896,18 @@
         </div>
         <h3 class="video-title" id="title">等待解析视频</h3>
         <p class="meta" id="meta">YouTube / Bilibili · 频道 · 时长</p>
+        <div class="cover-export" id="cover-export" hidden>
+          <div class="cover-export-copy">
+            <strong>导出视频封面</strong>
+            <span class="cover-export-status" id="cover-export-status">保存到当前文件夹</span>
+          </div>
+          <select id="cover-format" aria-label="封面格式">
+            <option value="jpg">JPG</option>
+            <option value="png">PNG</option>
+            <option value="webp">WebP</option>
+          </select>
+          <button class="secondary-button" id="export-cover">导出封面</button>
+        </div>
         <div class="notice" id="notice" role="status" aria-live="polite">粘贴链接，然后点击“解析视频”</div>
       </section>
 
@@ -893,7 +963,7 @@
 
   <script>
     const $ = id => document.getElementById(id);
-    const ui = { url: $('url'), analyze: $('analyze'), paste: $('paste'), thumb: $('thumbnail'), placeholder: $('placeholder'), title: $('title'), meta: $('meta'), notice: $('notice'), quality: $('quality'), qualityLabel: $('quality-label'), folder: $('folder'), choose: $('choose'), download: $('download'), text: $('progress-text'), percent: $('percent'), bar: $('bar'), track: $('track'), toast: $('toast') };
+    const ui = { url: $('url'), analyze: $('analyze'), paste: $('paste'), thumb: $('thumbnail'), placeholder: $('placeholder'), title: $('title'), meta: $('meta'), notice: $('notice'), coverPanel: $('cover-export'), coverFormat: $('cover-format'), coverExport: $('export-cover'), coverStatus: $('cover-export-status'), quality: $('quality'), qualityLabel: $('quality-label'), folder: $('folder'), choose: $('choose'), download: $('download'), text: $('progress-text'), percent: $('percent'), bar: $('bar'), track: $('track'), toast: $('toast') };
     const modeButtons = [...document.querySelectorAll('.tabs button')];
     let mode = 'video', info = null, taskId = null, timer = null, toastTimer = null;
 
@@ -910,8 +980,10 @@
       toastTimer = setTimeout(() => ui.toast.classList.remove('show'), 3200);
     };
     const setNotice = (message, kind='') => { ui.notice.textContent = message; ui.notice.className = `notice ${kind}`; };
+    const setCoverStatus = (message, kind='') => { ui.coverStatus.textContent = message; ui.coverStatus.className = `cover-export-status ${kind}`; };
     const duration = seconds => { const s=Math.max(0,seconds||0), h=Math.floor(s/3600), m=Math.floor((s%3600)/60), r=s%60; return h ? `${h}:${String(m).padStart(2,'0')}:${String(r).padStart(2,'0')}` : `${m}:${String(r).padStart(2,'0')}`; };
     const setOptions = values => { ui.quality.innerHTML = values.map(x=>`<option>${x}</option>`).join(''); if(values.includes('1080p')) ui.quality.value='1080p'; };
+    const outputFolder = () => ui.folder.value.includes('默认') ? '' : ui.folder.value;
     const setProgress = value => {
       const percent = Math.max(0, Math.min(100, value));
       ui.bar.style.width = `${percent}%`;
@@ -942,6 +1014,8 @@
         info = await api('/api/analyze', {method:'POST', body:JSON.stringify({url:ui.url.value.trim()})});
         ui.url.value = info.url; ui.title.textContent = info.title; ui.meta.textContent = `${info.platform} · ${info.channel} · ${duration(info.duration)}`;
         showThumbnail(info.thumbnail);
+        ui.coverPanel.hidden = !info.thumbnail_source;
+        setCoverStatus('保存到当前文件夹');
         if(mode==='video') setOptions((info.resolutions.length ? info.resolutions : [720]).map(x=>`${x}p`));
         setNotice(`解析成功 · 找到 ${info.resolutions.length || 1} 种清晰度`, 'ok'); ui.download.disabled=false; ui.text.textContent='准备就绪';
       } catch(error) { setNotice(error.message, 'error'); showToast(error.message); }
@@ -965,7 +1039,22 @@
       try { const data=await api('/api/select-folder',{method:'POST',body:JSON.stringify({folder: ui.folder.value.includes('默认') ? '' : ui.folder.value})}); ui.folder.value=data.folder; }
       catch(error){ showToast(error.message); } finally { ui.choose.disabled=false; ui.choose.textContent='选择文件夹'; }
     };
-    $('open-folder').onclick = () => api('/api/open-folder',{method:'POST',body:JSON.stringify({folder:ui.folder.value.includes('默认') ? '' : ui.folder.value})}).catch(e=>showToast(e.message));
+    ui.coverExport.onclick = async () => {
+      if(!info?.thumbnail_source) return;
+      const snapshot = info, imageFormat = ui.coverFormat.value;
+      ui.coverExport.disabled = true; ui.coverExport.textContent = '导出中…'; setCoverStatus(`正在转换为 ${imageFormat.toUpperCase()}…`);
+      try {
+        const data = await api('/api/export-thumbnail',{method:'POST',body:JSON.stringify({thumbnail_url:snapshot.thumbnail_source,title:snapshot.title,image_format:imageFormat,output_dir:outputFolder()})});
+        if(info === snapshot) setCoverStatus('已保存到当前文件夹','ok');
+        showToast(`封面已保存：${data.filename}`);
+      } catch(error) {
+        if(info === snapshot) setCoverStatus(error.message,'error');
+        showToast(error.message);
+      } finally {
+        ui.coverExport.disabled = false; ui.coverExport.textContent = '导出封面';
+      }
+    };
+    $('open-folder').onclick = () => api('/api/open-folder',{method:'POST',body:JSON.stringify({folder:outputFolder()})}).catch(e=>showToast(e.message));
     $('exit-app').onclick = async () => {
       if(taskId && !confirm('下载仍在进行，确定要退出吗？')) return;
       try { await api('/api/shutdown',{method:'POST'}); document.body.innerHTML='<main class="shell shutdown-screen"><section class="card shutdown-card"><div class="shutdown-mark">✓</div><h1>StreamSave 已退出</h1><p>本地服务已经关闭，现在可以安全关闭这个窗口。</p></section></main>'; }
@@ -976,7 +1065,7 @@
       if(taskId){ await api(`/api/tasks/${taskId}/cancel`,{method:'POST'}); ui.download.disabled=true; ui.download.textContent='正在取消…'; return; }
       if(!info) return;
       try {
-        const data=await api('/api/download',{method:'POST',body:JSON.stringify({url:info.url,mode,quality:mode==='video'?ui.quality.value:'720p',audio_format:mode==='audio'?ui.quality.value:'MP3',output_dir:ui.folder.value.includes('默认')?'':ui.folder.value})});
+        const data=await api('/api/download',{method:'POST',body:JSON.stringify({url:info.url,mode,quality:mode==='video'?ui.quality.value:'720p',audio_format:mode==='audio'?ui.quality.value:'MP3',output_dir:outputFolder()})});
         taskId=data.task_id; ui.download.textContent='取消下载'; ui.download.classList.add('cancel'); setTaskControls(true);
         timer=setInterval(poll,500); poll();
       } catch(error){ showToast(error.message); setNotice(error.message,'error'); }

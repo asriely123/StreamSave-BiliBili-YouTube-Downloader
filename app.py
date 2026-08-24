@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -31,6 +34,13 @@ from downloader import DownloadCancelled, MediaDownloader, clean_error, format_b
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = Path.home() / "Downloads"
 THUMBNAIL_HOST_SUFFIXES = (".hdslb.com", ".biliimg.com", ".ytimg.com", ".googleusercontent.com")
+THUMBNAIL_MAX_BYTES = 10 * 1024 * 1024
+THUMBNAIL_FORMATS = {"jpg": ".jpg", "png": ".png", "webp": ".webp"}
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{number}" for number in range(1, 10)),
+    *(f"LPT{number}" for number in range(1, 10)),
+}
 backend = MediaDownloader()
 app = FastAPI(title="StreamSave", docs_url=None, redoc_url=None)
 
@@ -67,6 +77,91 @@ class FolderRequest(BaseModel):
     folder: str = str(DEFAULT_OUTPUT)
 
 
+class ThumbnailExportRequest(BaseModel):
+    thumbnail_url: str
+    title: str = "视频封面"
+    image_format: str = "jpg"
+    output_dir: str = str(DEFAULT_OUTPUT)
+
+
+def _is_trusted_thumbnail_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme in {"http", "https"} and any(
+        host.endswith(suffix) for suffix in THUMBNAIL_HOST_SUFFIXES
+    )
+
+
+def _thumbnail_headers(host: str) -> dict[str, str]:
+    headers = {"User-Agent": "Mozilla/5.0 StreamSave/1.1"}
+    if host.endswith((".hdslb.com", ".biliimg.com")):
+        headers["Referer"] = "https://www.bilibili.com/"
+    elif host.endswith((".ytimg.com", ".googleusercontent.com")):
+        headers["Referer"] = "https://www.youtube.com/"
+    return headers
+
+
+class _TrustedThumbnailRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        request: urllib.request.Request,
+        file_pointer: Any,
+        code: int,
+        message: str,
+        headers: Any,
+        new_url: str,
+    ) -> urllib.request.Request | None:
+        if not _is_trusted_thumbnail_url(new_url):
+            raise HTTPException(502, "封面地址跳转到了不受信任的主机")
+        return super().redirect_request(request, file_pointer, code, message, headers, new_url)
+
+
+def _fetch_thumbnail(url: str) -> tuple[bytes, str]:
+    """Fetch one image from the approved thumbnail CDNs with bounded I/O."""
+    if not _is_trusted_thumbnail_url(url):
+        raise HTTPException(400, "不受信任的封面地址")
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    safe_url = urllib.parse.urlunparse(parsed._replace(scheme="https"))
+
+    try:
+        request = urllib.request.Request(safe_url, headers=_thumbnail_headers(host))
+        opener = urllib.request.build_opener(_TrustedThumbnailRedirectHandler())
+        with opener.open(request, timeout=15) as remote:
+            if not _is_trusted_thumbnail_url(remote.geturl()):
+                raise HTTPException(502, "封面地址跳转到了不受信任的主机")
+            content = remote.read(THUMBNAIL_MAX_BYTES + 1)
+            content_type = remote.headers.get_content_type()
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(502, "封面读取失败") from error
+    if len(content) > THUMBNAIL_MAX_BYTES or not content_type.startswith("image/"):
+        raise HTTPException(502, "封面文件无效")
+    return content, content_type
+
+
+def _safe_thumbnail_stem(title: str) -> str:
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")
+    stem = stem[:140].rstrip(" .") or "视频封面"
+    if stem.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"
+    return stem
+
+
+def _available_thumbnail_path(output_dir: Path, stem: str, suffix: str) -> Path:
+    candidate = output_dir / f"{stem} - 封面{suffix}"
+    index = 2
+    while candidate.exists():
+        candidate = output_dir / f"{stem} - 封面 ({index}){suffix}"
+        index += 1
+    return candidate
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(BASE_DIR / "index.html")
@@ -90,6 +185,7 @@ def analyze(request: UrlRequest) -> dict[str, Any]:
             if info.thumbnail_url
             else ""
         ),
+        "thumbnail_source": info.thumbnail_url,
         "resolutions": list(info.resolutions),
         "url": info.webpage_url,
         "platform": info.platform,
@@ -99,33 +195,66 @@ def analyze(request: UrlRequest) -> dict[str, Any]:
 @app.get("/api/thumbnail")
 def thumbnail(url: str) -> Response:
     """Fetch trusted video thumbnails server-side to handle CDN hotlink protection."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError as error:
-        raise HTTPException(400, "封面地址无效") from error
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in {"http", "https"} or not any(host.endswith(suffix) for suffix in THUMBNAIL_HOST_SUFFIXES):
-        raise HTTPException(400, "不受信任的封面地址")
-
-    # Bilibili metadata often returns an http:// image URL. Use HTTPS and the
-    # platform referer so hdslb.com's anti-hotlink policy accepts the request.
-    safe_url = urllib.parse.urlunparse(parsed._replace(scheme="https"))
-    headers = {"User-Agent": "Mozilla/5.0 StreamSave/1.0"}
-    if host.endswith((".hdslb.com", ".biliimg.com")):
-        headers["Referer"] = "https://www.bilibili.com/"
-    elif host.endswith((".ytimg.com", ".googleusercontent.com")):
-        headers["Referer"] = "https://www.youtube.com/"
-
-    try:
-        request = urllib.request.Request(safe_url, headers=headers)
-        with urllib.request.urlopen(request, timeout=15) as remote:
-            content = remote.read(10 * 1024 * 1024 + 1)
-            content_type = remote.headers.get_content_type()
-    except Exception as error:
-        raise HTTPException(502, "封面读取失败") from error
-    if len(content) > 10 * 1024 * 1024 or not content_type.startswith("image/"):
-        raise HTTPException(502, "封面文件无效")
+    content, content_type = _fetch_thumbnail(url)
     return Response(content=content, media_type=content_type, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.post("/api/export-thumbnail")
+def export_thumbnail(request: ThumbnailExportRequest) -> dict[str, str]:
+    image_format = request.image_format.strip().lower()
+    suffix = THUMBNAIL_FORMATS.get(image_format)
+    if not suffix:
+        raise HTTPException(400, "封面格式无效，请选择 JPG、PNG 或 WebP")
+    if not request.thumbnail_url.strip():
+        raise HTTPException(400, "当前视频没有可导出的封面")
+
+    content, _ = _fetch_thumbnail(request.thumbnail_url.strip())
+    output_dir = Path(request.output_dir or DEFAULT_OUTPUT).expanduser().resolve()
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise HTTPException(400, f"无法使用保存位置：{error}") from error
+
+    stem = _safe_thumbnail_stem(request.title)
+    target = _available_thumbnail_path(output_dir, stem, suffix)
+    creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="streamsave-cover-") as temp_dir:
+            source = Path(temp_dir) / "source-image"
+            converted = Path(temp_dir) / f"converted{suffix}"
+            source.write_bytes(content)
+            command = [
+                backend.ffmpeg_path,
+                "-hide_banner",
+                "-loglevel", "error",
+                "-y",
+                "-i", str(source),
+                "-frames:v", "1",
+                "-map_metadata", "-1",
+            ]
+            if image_format == "jpg":
+                command.extend(["-q:v", "2"])
+            elif image_format == "webp":
+                command.extend(["-q:v", "80"])
+            command.extend(["-update", "1", str(converted)])
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                timeout=60,
+                creationflags=creation_flags,
+            )
+            if result.returncode != 0 or not converted.is_file() or converted.stat().st_size == 0:
+                raise RuntimeError("FFmpeg did not create a thumbnail file")
+            shutil.move(str(converted), str(target))
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(504, "封面转换超时") from error
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(500, "封面转换失败") from error
+
+    return {"filename": target.name, "file": str(target), "folder": str(output_dir)}
 
 
 @app.post("/api/download")

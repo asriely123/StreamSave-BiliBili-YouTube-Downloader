@@ -30,7 +30,13 @@ py -3 -m venv .venv
 .\scripts\test.ps1
 ```
 
-当前单元测试覆盖 YouTube/Bilibili URL 白名单、恶意相似域名拒绝、时长格式化和字节格式化。涉及站点解析、封面或窗口生命周期的修改还需要手动或集成测试。
+当前单元测试覆盖 YouTube/Bilibili URL 白名单、恶意相似域名拒绝、时长与字节格式化，以及封面 CDN 白名单、文件名清理、同名保护和 JPG/PNG/WebP 真实转换。涉及站点解析或窗口生命周期的修改还需要手动或集成测试。
+
+自动化或受限环境可显式指定已有 Python；该解释器需要能够导入项目依赖：
+
+```powershell
+.\scripts\test.ps1 -PythonPath C:\path\to\python.exe
+```
 
 ## 构建 EXE
 
@@ -51,6 +57,8 @@ py -3 -m venv .venv
 .\scripts\build.ps1 -SkipInstall
 ```
 
+构建脚本同样接受 `-PythonPath`。测试、依赖安装或 PyInstaller 返回失败时，脚本会以非零状态终止。
+
 ## 更新应用图标
 
 图标的唯一可编辑来源是 `assets/streamsave-icon.svg`。生成脚本使用本机 Microsoft Edge 将母版分别渲染为 16、24、32、48、64、128 与 256 px，并写入 `streamsave.ico`；同时保留 256 px PNG 供文档预览。
@@ -67,8 +75,9 @@ py -3 -m venv .venv
 2. 从干净路径执行完整构建。
 3. 直接启动 `dist/StreamSave.exe`，确认存在 Windows 原生窗口。
 4. 测试非法 URL、一个 YouTube 视频、一个 Bilibili 视频及 B站封面。
-5. 测试视频模式、音频模式、取消、目录选择和退出。
-6. 记录 EXE 大小与 SHA-256：
+5. 分别导出 JPG、PNG 与 WebP 封面，确认格式正确且同名文件不会被覆盖。
+6. 测试视频模式、音频模式、取消、目录选择和退出。
+7. 记录 EXE 大小与 SHA-256：
 
 ```powershell
 Get-Item .\dist\StreamSave.exe | Select-Object Length, LastWriteTime
