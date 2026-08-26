@@ -553,6 +553,17 @@
       font-weight: 600;
     }
 
+    .field-hint {
+      margin: 7px 2px 0;
+      color: var(--ink-faint);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
     .folder-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
@@ -931,6 +942,14 @@
             <option>480p</option>
           </select>
         </div>
+        <div class="field" id="video-codec-field">
+          <label for="video-codec">视频编码</label>
+          <select id="video-codec">
+            <option value="h264">H.264 · Premiere 兼容</option>
+            <option value="source">原始最佳编码 · 不转码</option>
+          </select>
+          <p class="field-hint">同清晰度没有 H.264 时会在下载后自动转换，耗时会更长。</p>
+        </div>
         <div class="field">
           <label for="folder">保存位置</label>
           <div class="folder-row">
@@ -963,7 +982,7 @@
 
   <script>
     const $ = id => document.getElementById(id);
-    const ui = { url: $('url'), analyze: $('analyze'), paste: $('paste'), thumb: $('thumbnail'), placeholder: $('placeholder'), title: $('title'), meta: $('meta'), notice: $('notice'), coverPanel: $('cover-export'), coverFormat: $('cover-format'), coverExport: $('export-cover'), coverStatus: $('cover-export-status'), quality: $('quality'), qualityLabel: $('quality-label'), folder: $('folder'), choose: $('choose'), download: $('download'), text: $('progress-text'), percent: $('percent'), bar: $('bar'), track: $('track'), toast: $('toast') };
+    const ui = { url: $('url'), analyze: $('analyze'), paste: $('paste'), thumb: $('thumbnail'), placeholder: $('placeholder'), title: $('title'), meta: $('meta'), notice: $('notice'), coverPanel: $('cover-export'), coverFormat: $('cover-format'), coverExport: $('export-cover'), coverStatus: $('cover-export-status'), quality: $('quality'), qualityLabel: $('quality-label'), codecField: $('video-codec-field'), videoCodec: $('video-codec'), folder: $('folder'), choose: $('choose'), download: $('download'), text: $('progress-text'), percent: $('percent'), bar: $('bar'), track: $('track'), toast: $('toast') };
     const modeButtons = [...document.querySelectorAll('.tabs button')];
     let mode = 'video', info = null, taskId = null, timer = null, toastTimer = null;
 
@@ -992,6 +1011,8 @@
     const setTaskControls = busy => {
       ui.analyze.disabled = busy;
       ui.choose.disabled = busy;
+      ui.quality.disabled = busy;
+      ui.videoCodec.disabled = busy;
       modeButtons.forEach(button => { button.disabled = busy; });
     };
     const showThumbnail = source => {
@@ -1031,6 +1052,7 @@
         item.setAttribute('aria-selected', String(selected));
       });
       ui.qualityLabel.textContent = mode==='video' ? '视频清晰度' : '音频格式';
+      ui.codecField.hidden = mode==='audio';
       mode==='audio' ? setOptions(['MP3','M4A','WAV']) : setOptions((info?.resolutions?.length ? info.resolutions : [1080,720,480]).map(x=>`${x}p`));
     });
 
@@ -1065,7 +1087,7 @@
       if(taskId){ await api(`/api/tasks/${taskId}/cancel`,{method:'POST'}); ui.download.disabled=true; ui.download.textContent='正在取消…'; return; }
       if(!info) return;
       try {
-        const data=await api('/api/download',{method:'POST',body:JSON.stringify({url:info.url,mode,quality:mode==='video'?ui.quality.value:'720p',audio_format:mode==='audio'?ui.quality.value:'MP3',output_dir:outputFolder()})});
+        const data=await api('/api/download',{method:'POST',body:JSON.stringify({url:info.url,mode,quality:mode==='video'?ui.quality.value:'720p',audio_format:mode==='audio'?ui.quality.value:'MP3',video_codec:mode==='video'?ui.videoCodec.value:'h264',output_dir:outputFolder()})});
         taskId=data.task_id; ui.download.textContent='取消下载'; ui.download.classList.add('cancel'); setTaskControls(true);
         timer=setInterval(poll,500); poll();
       } catch(error){ showToast(error.message); setNotice(error.message,'error'); }

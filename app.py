@@ -32,6 +32,7 @@ from downloader import DownloadCancelled, MediaDownloader, clean_error, format_b
 
 
 BASE_DIR = Path(__file__).resolve().parent
+APP_VERSION = "1.2"
 DEFAULT_OUTPUT = Path.home() / "Downloads"
 THUMBNAIL_HOST_SUFFIXES = (".hdslb.com", ".biliimg.com", ".ytimg.com", ".googleusercontent.com")
 THUMBNAIL_MAX_BYTES = 10 * 1024 * 1024
@@ -42,7 +43,7 @@ WINDOWS_RESERVED_NAMES = {
     *(f"LPT{number}" for number in range(1, 10)),
 }
 backend = MediaDownloader()
-app = FastAPI(title="StreamSave", docs_url=None, redoc_url=None)
+app = FastAPI(title="StreamSave", version=APP_VERSION, docs_url=None, redoc_url=None)
 
 
 @dataclass
@@ -70,6 +71,7 @@ class DownloadRequest(BaseModel):
     mode: str
     quality: str = "1080p"
     audio_format: str = "MP3"
+    video_codec: str = "h264"
     output_dir: str = str(DEFAULT_OUTPUT)
 
 
@@ -96,7 +98,7 @@ def _is_trusted_thumbnail_url(url: str) -> bool:
 
 
 def _thumbnail_headers(host: str) -> dict[str, str]:
-    headers = {"User-Agent": "Mozilla/5.0 StreamSave/1.1"}
+    headers = {"User-Agent": f"Mozilla/5.0 StreamSave/{APP_VERSION}"}
     if host.endswith((".hdslb.com", ".biliimg.com")):
         headers["Referer"] = "https://www.bilibili.com/"
     elif host.endswith((".ytimg.com", ".googleusercontent.com")):
@@ -263,6 +265,8 @@ def start_download(request: DownloadRequest) -> dict[str, str]:
         raise HTTPException(400, "视频链接无效")
     if request.mode not in {"video", "audio"}:
         raise HTTPException(400, "下载模式无效")
+    if request.video_codec not in {"h264", "source"}:
+        raise HTTPException(400, "视频编码模式无效")
     output_dir = Path(request.output_dir or DEFAULT_OUTPUT).expanduser().resolve()
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -304,6 +308,11 @@ def _download_worker(task_id: str, request: DownloadRequest, output_dir: Path) -
             state.status = "processing"
             state.progress = 1.0
             state.progress_text = "正在合并媒体或转换格式…"
+        elif status == "transcoding":
+            progress = max(0.0, min(1.0, float(data.get("progress") or 0)))
+            state.status = "processing"
+            state.progress = progress
+            state.progress_text = f"正在转换为 Premiere 兼容 H.264 · {round(progress * 100)}%"
 
     try:
         backend.download(
@@ -312,6 +321,7 @@ def _download_worker(task_id: str, request: DownloadRequest, output_dir: Path) -
             mode=request.mode,
             quality=request.quality,
             audio_format=request.audio_format,
+            video_codec=request.video_codec,
             callback=callback,
             cancel_event=state.cancel_event,
         )

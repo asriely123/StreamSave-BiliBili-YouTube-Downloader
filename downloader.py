@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import threading
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -9,6 +12,7 @@ from urllib.parse import urlparse
 
 import imageio_ffmpeg
 import yt_dlp
+from yt_dlp.postprocessor import PostProcessor
 
 
 ProgressCallback = Callable[[dict[str, Any]], None]
@@ -82,6 +86,146 @@ def clean_error(error: BaseException) -> str:
     return message
 
 
+def is_h264_codec(codec: str | None) -> bool:
+    normalized = (codec or "").lower()
+    return normalized.startswith(("avc1", "avc3", "h264"))
+
+
+def selected_video_codec(info: dict[str, Any]) -> str:
+    requested_formats = info.get("requested_formats") or ()
+    for item in requested_formats:
+        codec = str(item.get("vcodec") or "")
+        if codec and codec != "none":
+            return codec
+    return str(info.get("vcodec") or "")
+
+
+def video_format_selector(height: int, video_codec: str) -> str:
+    source_selector = (
+        f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={height}]+bestaudio/best[height<={height}]"
+    )
+    if video_codec != "h264":
+        return source_selector
+    return (
+        f"bestvideo[height={height}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+        f"bestvideo[height={height}][ext=mp4][vcodec^=h264]+bestaudio[ext=m4a]/"
+        f"best[height={height}][ext=mp4][vcodec^=avc1]/"
+        f"best[height={height}][ext=mp4][vcodec^=h264]/"
+        f"bestvideo[height={height}]+bestaudio/best[height={height}]/"
+        f"{source_selector}"
+    )
+
+
+def _timestamp_seconds(value: str) -> float:
+    try:
+        hours, minutes, seconds = value.split(":", 2)
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _compatible_output_path(source: Path) -> Path:
+    if source.suffix.lower() == ".mp4":
+        return source
+    target = source.with_suffix(".mp4")
+    index = 2
+    while target.exists():
+        target = source.with_name(f"{source.stem} - H264 ({index}).mp4")
+        index += 1
+    return target
+
+
+class PremiereCompatibilityPostProcessor(PostProcessor):
+    def __init__(
+        self,
+        downloader: yt_dlp.YoutubeDL,
+        ffmpeg_path: str,
+        callback: ProgressCallback,
+        cancel_event: threading.Event,
+    ) -> None:
+        super().__init__(downloader)
+        self.ffmpeg_path = ffmpeg_path
+        self.callback = callback
+        self.cancel_event = cancel_event
+
+    def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+        if is_h264_codec(selected_video_codec(info)):
+            return [], info
+
+        source = Path(info["filepath"])
+        if not source.is_file():
+            raise RuntimeError("没有找到需要转换的视频文件")
+        duration = float(info.get("duration") or 0)
+        target = _compatible_output_path(source)
+        temporary = target.with_name(f".{target.stem}.streamsave-h264-{uuid.uuid4().hex}.mp4")
+        creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        command = [
+            self.ffmpeg_path,
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-i", str(source),
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-c:v", "libx264",
+            "-preset", "medium",
+            "-crf", "18",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-movflags", "+faststart",
+            "-progress", "pipe:1",
+            "-nostats",
+            str(temporary),
+        ]
+        self.callback({"status": "transcoding", "progress": 0.0})
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creation_flags,
+        )
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                if self.cancel_event.is_set():
+                    process.terminate()
+                    raise DownloadCancelled("下载已取消")
+                key, separator, value = line.strip().partition("=")
+                if separator and key == "out_time" and duration > 0:
+                    progress = min(0.99, _timestamp_seconds(value) / duration)
+                    self.callback({"status": "transcoding", "progress": progress})
+            stderr = process.stderr.read() if process.stderr else ""
+            return_code = process.wait()
+            if self.cancel_event.is_set():
+                raise DownloadCancelled("下载已取消")
+            if return_code != 0 or not temporary.is_file() or temporary.stat().st_size == 0:
+                detail = clean_error(RuntimeError(stderr)) if stderr.strip() else "FFmpeg 未生成兼容视频"
+                raise RuntimeError(f"H.264 转换失败：{detail}")
+            os.replace(temporary, target)
+            if target != source:
+                source.unlink()
+                info["filepath"] = str(target)
+                info["ext"] = "mp4"
+            info["vcodec"] = "h264"
+            self.callback({"status": "transcoding", "progress": 1.0})
+            return [], info
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if process.stdout:
+                process.stdout.close()
+            if process.stderr:
+                process.stderr.close()
+            temporary.unlink(missing_ok=True)
+
+
 class MediaDownloader:
     def __init__(self) -> None:
         self.ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
@@ -124,6 +268,7 @@ class MediaDownloader:
         mode: str,
         quality: str,
         audio_format: str,
+        video_codec: str,
         callback: ProgressCallback,
         cancel_event: threading.Event,
     ) -> None:
@@ -137,6 +282,7 @@ class MediaDownloader:
         options: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
+            "noprogress": True,
             "noplaylist": True,
             "continuedl": True,
             "overwrites": False,
@@ -150,10 +296,7 @@ class MediaDownloader:
             height = int(quality.rstrip("p"))
             options.update(
                 {
-                    "format": (
-                        f"bestvideo[height<={height}][ext=mp4]+bestaudio[ext=m4a]/"
-                        f"bestvideo[height<={height}]+bestaudio/best[height<={height}]"
-                    ),
+                    "format": video_format_selector(height, video_codec),
                     "merge_output_format": "mp4",
                 }
             )
@@ -174,4 +317,14 @@ class MediaDownloader:
 
         callback({"status": "starting"})
         with yt_dlp.YoutubeDL(options) as ydl:
+            if mode == "video" and video_codec == "h264":
+                ydl.add_post_processor(
+                    PremiereCompatibilityPostProcessor(
+                        ydl,
+                        self.ffmpeg_path,
+                        callback,
+                        cancel_event,
+                    ),
+                    when="after_move",
+                )
             ydl.download([url])
