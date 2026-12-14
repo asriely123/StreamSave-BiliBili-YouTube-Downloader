@@ -1,30 +1,34 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 
 project_root = Path(SPECPATH).parent
 
-datas = [(str(project_root / "index.html"), ".")]
+datas = [
+    (str(project_root / "index.html"), "."),
+    (str(project_root / "streamsave.ico"), "."),
+]
 binaries = []
 hiddenimports = [
     "uvicorn.logging",
     "uvicorn.loops.asyncio",
     "uvicorn.protocols.http.h11_impl",
     "uvicorn.lifespan.on",
+    "uvicorn.lifespan.off",
     "webview.platforms.winforms",
     "webview.platforms.edgechromium",
     "clr",
     "pythonnet",
 ]
 
+datas += collect_data_files("webview")
+
 for package in (
     "yt_dlp",
     "yt_dlp_ejs",
     "imageio_ffmpeg",
-    "uvicorn",
-    "webview",
     "clr_loader",
     "pythonnet",
 ):
@@ -32,6 +36,27 @@ for package in (
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_imports
+
+excludes = [
+    "tkinter",
+    "unittest",
+    "pytest",
+    "pydoc",
+    "doctest",
+    "PyQt5",
+    "PyQt6",
+    "PySide2",
+    "PySide6",
+    "gi",
+    "wx",
+    "webview.platforms.cocoa",
+    "webview.platforms.gtk",
+    "webview.platforms.qt",
+    "webview.platforms.android",
+    "watchfiles",
+    "websockets",
+    "httptools",
+]
 
 
 analysis = Analysis(
@@ -43,7 +68,7 @@ analysis = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=excludes,
     noarchive=False,
     optimize=0,
 )
@@ -70,4 +95,3 @@ exe = EXE(
     entitlements_file=None,
     icon=[str(project_root / "streamsave.ico")],
 )
-

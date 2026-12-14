@@ -11,8 +11,9 @@ htmlcov/
 .venv-*/
 venv/
 
-# Build and packaging intermediates
+# Build and packaging outputs
 build/
+dist/
 *.log
 
 # Editor and OS files
@@ -24,4 +25,4 @@ Thumbs.db
 # Download leftovers
 *.part
 *.ytdl
-
+*.pr_tmp.mp4

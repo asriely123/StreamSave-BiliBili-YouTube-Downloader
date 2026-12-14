@@ -9,7 +9,12 @@ $buildEnv = Join-Path $projectRoot ".venv-build"
 $python = Join-Path $buildEnv "Scripts\python.exe"
 
 if (-not (Test-Path -LiteralPath $python)) {
-    py -3 -m venv $buildEnv
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        py -3 -m venv $buildEnv
+    }
+    else {
+        python -m venv $buildEnv
+    }
 }
 
 if (-not $SkipInstall) {
@@ -23,5 +28,9 @@ if (-not $SkipInstall) {
     --workpath (Join-Path $projectRoot "build") `
     (Join-Path $projectRoot "packaging\StreamSave.spec")
 
-Write-Host "Built: $(Join-Path $projectRoot 'dist\StreamSave.exe')"
-
+$exePath = Join-Path $projectRoot "dist\StreamSave.exe"
+$fileInfo = Get-Item -LiteralPath $exePath
+$hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash
+Write-Host "Built: $exePath"
+Write-Host ("Size:  {0:N2} MB ({1} bytes)" -f ($fileInfo.Length / 1MB), $fileInfo.Length)
+Write-Host "SHA256: $hash"
